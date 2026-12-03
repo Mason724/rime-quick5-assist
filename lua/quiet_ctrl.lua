@@ -1,51 +1,72 @@
--- quiet_ctrl.lua —— 按 Ctrl／Alt 時暫時關掉聯想，避免複製貼上時彈出候選窗
--- 2026-11-24 為主人寫。
---
--- 原理：librime-predict 的 predictor 只要 context 一更新（而且沒有輸入碼）就會重算預測，
--- 連按 Ctrl 都會觸發，於是候選窗彈出來。這裡在修飾鍵按下時把 prediction 選項暫時關掉，
--- 等到下一個「沒有修飾鍵」的按鍵才恢復，所以 Ctrl+C / Ctrl+V 期間不會打擾。
---
--- 停用：把 quick5.custom.yaml 的 lua_processor@*quiet_ctrl 一行刪掉即可。
+-- quiet_ctrl.lua —— 修正 librime-predict 聯想視窗的按鍵體驗
+-- 1) 聯想窗開著時按 Esc：立即關閉聯想窗（不讓 predictor 重新彈出）
+-- 2) 聯想窗開著時按 BackSpace / Delete：立即關閉聯想窗並放行按鍵，直接刪字
+-- 3) 按 Ctrl / Alt 快捷鍵時暫停聯想，避免複製貼上時彈窗干擾
+-- 4) 等主人按下下一個英文字母開始打字時，自動恢復聯想功能
 
 local M = {}
 local suspended = false
 
+local function has_popup(ctx)
+    return ctx.input == '' and (ctx:is_composing() or ctx:has_menu() or not ctx.composition:empty())
+end
+
+local function suspend_prediction(ctx)
+    if ctx:get_option('prediction') then
+        pcall(function()
+            ctx:set_option('prediction', false)
+        end)
+        suspended = true
+    end
+end
+
 function M.init(env)
     M.env = env
+    suspended = false
 end
 
 function M.func(key, env)
+    -- 忽略按鍵放開事件
+    if key:release() then
+        return 2
+    end
+
     local ctx = env.engine.context
     local repr = key:repr() or ''
 
-    -- 聯想窗出著的時候按 Backspace：先關窗，但按鍵照樣交返系統（正常刪字）
-    -- 否則 librime-predict 會把第一下 Backspace 食掉（它設計成只關窗），感覺就係「冇反應」
-    if (repr == 'BackSpace' or repr == 'Delete') and ctx.input == '' and ctx:is_composing() then
+    -- 1. 聯想窗開著時按 Esc：暫停聯想（徹底清除 predictor 狀態）並關窗，攔截 Esc
+    if repr == 'Escape' and has_popup(ctx) then
+        suspend_prediction(ctx)
+        pcall(function()
+            ctx:clear()
+        end)
+        return 1
+    end
+
+    -- 2. 聯想窗開著時按 BackSpace / Delete：暫停聯想並關窗，同時放行按鍵讓系統正常刪字
+    if (repr == 'BackSpace' or repr == 'Delete') and has_popup(ctx) then
+        suspend_prediction(ctx)
         pcall(function()
             ctx:clear()
         end)
         return 2
     end
 
-    local is_modifier = repr:find('Control', 1, true) ~= nil
-        or repr:find('Alt', 1, true) ~= nil
+    -- 3. 按 Ctrl / Alt 修飾鍵時暫停聯想，避免 Ctrl+C / Ctrl+V 彈窗
+    if repr:find('Control', 1, true) ~= nil or repr:find('Alt', 1, true) ~= nil then
+        suspend_prediction(ctx)
+        return 2
+    end
 
-    if is_modifier then
-        local on = ctx:get_option('prediction')
-        if on then
-            pcall(function()
-                ctx:set_option('prediction', false)
-            end)
-            suspended = true
-        end
-    elseif suspended then
+    -- 4. 只有當主人開始輸入一般字母鍵時，才恢復先前暫停的聯想功能
+    if suspended and repr:match('^[a-zA-Z]$') then
         pcall(function()
             ctx:set_option('prediction', true)
         end)
         suspended = false
     end
 
-    return 2 -- kNoop：照樣把按鍵交返系統
+    return 2
 end
 
 return M
