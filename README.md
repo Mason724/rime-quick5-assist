@@ -1,6 +1,6 @@
 # rime-quick5-assist
 
-小狼毫（Rime Weasel）速成輸入法調校設定 —— 由 **Gemini Neon（流盈）** 協助調校與維護。
+小狼毫（Rime Weasel）速成輸入法調校設定 —— 由 **Gemini Neon** 協助調校與維護。
 
 ## 核心特色
 
